@@ -98,6 +98,7 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = true
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = "$userAgentString PlacementStudioAndroid"
         }
 
         webView.webViewClient = object : WebViewClient() {
