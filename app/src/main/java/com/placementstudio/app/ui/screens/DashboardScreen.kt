@@ -133,7 +133,7 @@ fun DashboardScreen(
             ) {
                 Text("Start a mock interview", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.Default.ArrowOutward, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.NorthEast, contentDescription = null, modifier = Modifier.size(16.dp))
             }
         }
 
@@ -392,7 +392,7 @@ private fun ToolkitCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Let's get started", color = TextPrimary.copy(alpha = 0.85f), fontSize = 13.sp)
-            Icon(Icons.Default.ArrowOutward, contentDescription = null, tint = LimeAccent, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.NorthEast, contentDescription = null, tint = LimeAccent, modifier = Modifier.size(16.dp))
         }
     }
 }
