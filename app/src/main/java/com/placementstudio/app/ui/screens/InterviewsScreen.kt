@@ -76,6 +76,7 @@ fun InterviewsScreen() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var listening by remember { mutableStateOf(false) }
+    var micSecondsLeft by remember { mutableStateOf(60) }
 
     // Camera & Microphone preview state
     var cameraEnabled by remember { mutableStateOf(false) }
@@ -103,6 +104,23 @@ fun InterviewsScreen() {
             tts.stop()
             tts.shutdown()
             recognizer?.destroy()
+        }
+    }
+
+    // 1-minute (60s) auto-stop countdown when mic is recording speech
+    LaunchedEffect(listening) {
+        if (!listening) {
+            micSecondsLeft = 60
+            return@LaunchedEffect
+        }
+        micSecondsLeft = 60
+        while (micSecondsLeft > 0 && listening) {
+            kotlinx.coroutines.delay(1000L)
+            micSecondsLeft -= 1
+        }
+        if (listening) {
+            recognizer?.stopListening()
+            listening = false
         }
     }
 
@@ -603,7 +621,7 @@ fun InterviewsScreen() {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (listening) "Stop" else "Speak",
+                                if (listening) "Stop (${micSecondsLeft}s)" else "Speak",
                                 color = if (listening) ErrorRed else LimeAccent
                             )
                         }

@@ -38,7 +38,7 @@ interface PlacementApiService {
     @GET("api/resumes")
     suspend fun listResumes(): List<ResumeRecordDto>
 
-    @POST("api/resumes")
+    @POST("api/resumes/analyze")
     suspend fun analyzeResume(@Body body: ResumeAnalyzeRequest): ResumeRecordDto
 
     @Multipart
