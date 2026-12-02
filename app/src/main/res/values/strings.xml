@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Placement Studio</string>
+    <string name="app_name">Nexora</string>
     <string name="offline_title">Unable to reach Placement Studio</string>
     <string name="offline_subtitle">If the server is waking up on Render free tier, wait ~20 seconds and tap Retry.</string>
     <string name="retry">Retry</string>

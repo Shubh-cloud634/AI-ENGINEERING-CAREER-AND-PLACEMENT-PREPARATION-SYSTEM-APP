@@ -1,13 +1,25 @@
 package com.placementstudio.app.ui.screens
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,17 +33,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.placementstudio.app.network.*
 import com.placementstudio.app.ui.components.DarkCard
@@ -39,8 +53,11 @@ import com.placementstudio.app.ui.components.DarkTextField
 import com.placementstudio.app.ui.components.ErrorBanner
 import com.placementstudio.app.ui.components.LimePillButton
 import com.placementstudio.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.sqrt
 
 @Composable
 fun InterviewsScreen() {
@@ -59,6 +76,11 @@ fun InterviewsScreen() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var listening by remember { mutableStateOf(false) }
+
+    // Camera & Microphone preview state
+    var cameraEnabled by remember { mutableStateOf(false) }
+    var micMonitorEnabled by remember { mutableStateOf(false) }
+    var micLevel by remember { mutableStateOf(0f) }
 
     // Android Text-to-Speech for reading interviewer questions aloud
     var ttsReady by remember { mutableStateOf(false) }
@@ -81,6 +103,65 @@ fun InterviewsScreen() {
             tts.stop()
             tts.shutdown()
             recognizer?.destroy()
+        }
+    }
+
+    // Live Mic Level Meter (paused automatically while SpeechRecognizer is listening)
+    LaunchedEffect(micMonitorEnabled, listening) {
+        if (!micMonitorEnabled || listening) {
+            micLevel = 0f
+            return@LaunchedEffect
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            micMonitorEnabled = false
+            return@LaunchedEffect
+        }
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(1024)
+        @SuppressLint("MissingPermission")
+        val recorder = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf
+            )
+        } catch (_: Exception) { null }
+
+        if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder?.release()
+            return@LaunchedEffect
+        }
+
+        val buffer = ShortArray(minBuf / 2)
+        try {
+            recorder.startRecording()
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                while (isActive) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        var sum = 0.0
+                        for (i in 0 until read) {
+                            sum += buffer[i].toDouble() * buffer[i].toDouble()
+                        }
+                        val rms = sqrt(sum / read)
+                        val normalized = (rms / 8000.0).toFloat().coerceIn(0f, 1f)
+                        micLevel = normalized
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { recorder.stop() } catch (_: Exception) {}
+            recorder.release()
+            micLevel = 0f
         }
     }
 
@@ -120,7 +201,19 @@ fun InterviewsScreen() {
         recognizer.startListening(intent)
     }
 
-    val micPermLauncher = rememberLauncherForActivityResult(
+    val mediaPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val camOk = grants[Manifest.permission.CAMERA] == true
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true
+        if (camOk) cameraEnabled = true
+        if (micOk) micMonitorEnabled = true
+        if (!camOk && !micOk) {
+            error = "Camera/Microphone permission denied. You can still practice with text."
+        }
+    }
+
+    val voicePermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startVoiceCapture() else error = "Microphone permission denied. You can still type answers."
@@ -172,6 +265,108 @@ fun InterviewsScreen() {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable { refresh() }
                 )
+            }
+        }
+
+        // Camera & Microphone Preview Card
+        DarkCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("YOUR INTERVIEW SETUP", color = LimeAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Camera & microphone", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Surface(shape = RoundedCornerShape(12.dp), color = ObsidianBg) {
+                    Text(
+                        "Device-local",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            if (cameraEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ObsidianBg)
+                ) {
+                    FrontCameraPreview(modifier = Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (micMonitorEnabled) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Mic, contentDescription = null, tint = LimeAccent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    LinearProgressIndicator(
+                        progress = { if (listening) 0.5f else micLevel },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = LimeAccent,
+                        trackColor = ObsidianBg
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (listening) "Listening" else "Mic live",
+                        color = TextMuted,
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (cameraEnabled || micMonitorEnabled) {
+                            cameraEnabled = false
+                            micMonitorEnabled = false
+                        } else {
+                            val camGranted = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (camGranted && micGranted) {
+                                cameraEnabled = true
+                                micMonitorEnabled = true
+                            } else {
+                                mediaPermLauncher.launch(
+                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                )
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, if (cameraEnabled) ErrorRed else LimeAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        if (cameraEnabled) Icons.Default.VideocamOff else Icons.Default.Videocam,
+                        contentDescription = null,
+                        tint = if (cameraEnabled) ErrorRed else LimeAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (cameraEnabled) "Stop camera & mic preview" else "Start camera & mic preview",
+                        color = if (cameraEnabled) ErrorRed else LimeAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
 
@@ -394,7 +589,7 @@ fun InterviewsScreen() {
                                         context, Manifest.permission.RECORD_AUDIO
                                     ) == PackageManager.PERMISSION_GRANTED
                                     if (granted) startVoiceCapture()
-                                    else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    else voicePermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             },
                             shape = RoundedCornerShape(24.dp),
@@ -467,6 +662,70 @@ fun InterviewsScreen() {
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun FrontCameraPreview(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val cameraHolder = remember { arrayOfNulls<CameraDevice>(1) }
+    val sessionHolder = remember { arrayOfNulls<CameraCaptureSession>(1) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try { sessionHolder[0]?.close() } catch (_: Exception) {}
+            try { cameraHolder[0]?.close() } catch (_: Exception) {}
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    @SuppressLint("MissingPermission")
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+                            != PackageManager.PERMISSION_GRANTED
+                        ) return
+                        try {
+                            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                            val frontId = manager.cameraIdList.firstOrNull { id ->
+                                manager.getCameraCharacteristics(id)
+                                    .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+                            } ?: manager.cameraIdList.firstOrNull() ?: return
+
+                            manager.openCamera(frontId, object : CameraDevice.StateCallback() {
+                                override fun onOpened(camera: CameraDevice) {
+                                    cameraHolder[0] = camera
+                                    val surface = Surface(st)
+                                    val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                        addTarget(surface)
+                                    }
+                                    @Suppress("DEPRECATION")
+                                    camera.createCaptureSession(
+                                        listOf(surface),
+                                        object : CameraCaptureSession.StateCallback() {
+                                            override fun onConfigured(s: CameraCaptureSession) {
+                                                sessionHolder[0] = s
+                                                try { s.setRepeatingRequest(req.build(), null, null) } catch (_: Exception) {}
+                                            }
+                                            override fun onConfigureFailed(s: CameraCaptureSession) {}
+                                        },
+                                        null
+                                    )
+                                }
+                                override fun onDisconnected(camera: CameraDevice) { camera.close() }
+                                override fun onError(camera: CameraDevice, error: Int) { camera.close() }
+                            }, null)
+                        } catch (_: Exception) {}
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        }
+    )
 }
 
 @Composable

@@ -76,7 +76,7 @@ fun LoginScreen(
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "PLACEMENT STUDIO",
+                    text = "NEXORA",
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 18.sp,

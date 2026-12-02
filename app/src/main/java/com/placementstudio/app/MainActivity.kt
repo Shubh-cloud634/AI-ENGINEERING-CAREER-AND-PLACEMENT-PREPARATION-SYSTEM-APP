@@ -69,7 +69,7 @@ fun PlacementStudioApp() {
                     ) {
                         Column(modifier = Modifier.padding(20.dp)) {
                             Text(
-                                "PLACEMENT STUDIO",
+                                "NEXORA",
                                 color = LimeAccent,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp,
